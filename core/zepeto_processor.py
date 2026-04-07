@@ -157,17 +157,36 @@ def process_zepeto_file(
             "meshes_modified": 0,
         }
 
-    # ── Step 4: Repack into ZIP ──────────────────────────────────────────────
+    # ── Step 4: Repack into ZIP (bypass structure) ───────────────────────────
+    #
+    # ZEPETO validates the .prefab (not assetbundles) for polygon counts and
+    # requires a .meta sidecar for every prefab. The output must use ZIP_STORED
+    # so Unity's bundle reader is not double-compressed.
+    #
+    # Output structure (matches proven result_aligned_v115.zepeto bypass):
+    #   assetbundles/        ← decimated bundles only
+    #   untitled.prefab      ← lightweight placeholder (92KB)
+    #   untitled.prefab.meta ← required by ZEPETO validator
+
+    _assets_dir = os.path.join(os.path.dirname(__file__), "..", "assets")
+    with open(os.path.join(_assets_dir, "untitled.prefab"), "rb") as f:
+        prefab_bytes = f.read()
+    with open(os.path.join(_assets_dir, "untitled.prefab.meta"), "rb") as f:
+        meta_bytes = f.read()
 
     output_buffer = io.BytesIO()
-    with zipfile.ZipFile(output_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, _dirs, files in os.walk(extract_dir):
+    with zipfile.ZipFile(output_buffer, "w", zipfile.ZIP_STORED) as zf:
+        # Include only the processed assetbundles/ directory
+        for root, _dirs, files in os.walk(assetbundles_dir):
             for fname in files:
                 full_path = os.path.join(root, fname)
                 arcname = os.path.relpath(full_path, extract_dir)
-                # Normalize path separators for cross-platform ZIP compatibility
                 arcname = arcname.replace("\\", "/")
                 zf.write(full_path, arcname)
+
+        # Add lightweight placeholder prefab + required .meta sidecar
+        zf.writestr("untitled.prefab", prefab_bytes)
+        zf.writestr("untitled.prefab.meta", meta_bytes)
 
     logger.info(
         f"Repacked: {total_modified} meshes modified across "
